@@ -4,8 +4,7 @@ Movie Recommender — Streamlit App
 Run:
     streamlit run app.py
 
-Make sure you have trained the model first:
-    python train.py
+The model is trained automatically on first launch if not already present.
 """
 
 import os
@@ -15,7 +14,10 @@ import pandas as pd
 import streamlit as st
 
 from src.bpr_model import BPRModel
-from src.data_loader import load_ratings, build_interaction_sets, load_movies
+from src.data_loader import (
+    load_ratings, build_interaction_sets, load_movies, train_test_split
+)
+from src.metrics import evaluate
 
 MODEL_PATH = os.path.join("models", "bpr_model.pkl")
 STATS_PATH = os.path.join("models", "stats.json")
@@ -28,6 +30,54 @@ st.set_page_config(
     page_icon="🎬",
     layout="wide",
 )
+
+# ------------------------------------------------------------------
+# Auto-train if model is missing
+# ------------------------------------------------------------------
+
+def auto_train() -> None:
+    """Train and save the BPR model with default hyperparameters."""
+    os.makedirs("models", exist_ok=True)
+
+    st.info("No trained model found. Training BPR model on MovieLens 100K — this takes ~1 minute...")
+    progress = st.progress(0, text="Downloading dataset...")
+
+    interactions = load_ratings(min_rating=4.0)
+    n_users = interactions["user_id"].max() + 1
+    n_items = interactions["item_id"].max() + 1
+
+    progress.progress(10, text="Splitting train / test...")
+    train_df, test_df = train_test_split(interactions, test_ratio=0.2)
+    user_items = build_interaction_sets(train_df)
+
+    progress.progress(20, text="Initialising BPR model...")
+    model = BPRModel(n_users=n_users, n_items=n_items, n_factors=64, lr=0.01, reg=0.001)
+
+    n_epochs = 20
+    for epoch in range(1, n_epochs + 1):
+        model.fit(user_items, n_epochs=1, n_samples_per_epoch=100_000, verbose=False)
+        pct = 20 + int(70 * epoch / n_epochs)
+        progress.progress(pct, text=f"Training epoch {epoch}/{n_epochs}...")
+
+    progress.progress(92, text="Evaluating model...")
+    results = evaluate(model, test_df, user_items, k=10)
+
+    model.save(MODEL_PATH)
+
+    stats = {
+        "n_users": int(n_users),
+        "n_items": int(n_items),
+        "n_interactions": len(interactions),
+        "hyperparams": {"n_factors": 64, "n_epochs": n_epochs, "lr": 0.01,
+                        "reg": 0.001, "min_rating": 4.0},
+        "metrics": {f"{k}@10": v for k, v in results.items()},
+    }
+    with open(STATS_PATH, "w") as f:
+        json.dump(stats, f, indent=2)
+
+    progress.progress(100, text="Done!")
+    st.success("Model trained successfully! Reloading...")
+    st.rerun()
 
 # ------------------------------------------------------------------
 # Caching helpers
@@ -113,13 +163,12 @@ def main():
         else:
             st.warning("No stats file found. Run `python train.py` first.")
 
-    # ---- Model loading ----
+    # ---- Model loading (auto-train if missing) ----
+    if not os.path.exists(MODEL_PATH):
+        auto_train()
+
     model = load_model()
     if model is None:
-        st.error(
-            "Model not found. Please train the model first:\n\n"
-            "```bash\npython train.py\n```"
-        )
         st.stop()
 
     interactions, movies, user_items = load_data()
