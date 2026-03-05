@@ -8,16 +8,62 @@ A machine learning recommender system built with **Bayesian Personalized Ranking
 ![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
 ![Dataset](https://img.shields.io/badge/Dataset-MovieLens%20100K-green)
 
-## Architecture
+## System Architecture
+
+### End-to-End Pipeline
+
+```mermaid
+flowchart LR
+    subgraph DP ["① Data Pipeline"]
+        A["MovieLens 100K\n(Public Dataset)"] --> B["Data Loader"]
+        B --> C["Preprocessing\nrating ≥ 4 → positive"]
+        C --> D["Train / Test Split\n80% / 20%"]
+    end
+
+    subgraph TR ["② BPR Training Loop"]
+        D -->|train set| E["Triplet Sampler\n(u, i⁺, j⁻)"]
+        E --> F["BPR Loss\n−log σ(score_ui − score_uj)"]
+        F --> G["SGD Optimizer\nlr=0.01  reg=0.001"]
+        G --> H["Model Parameters\nU · V · b"]
+        H -->|update| E
+    end
+
+    subgraph IN ["③ Inference"]
+        I["User ID"] --> J["Score All Items\nscore(u,i) = U[u]·V[i] + b[i]"]
+        H -->|weights| J
+        J --> K["Sort ↓  Exclude seen"]
+        K --> L["Top-K Recommendations"]
+    end
+
+    subgraph EV ["④ Evaluation"]
+        D -->|test set| M["Metrics\nPrecision@K · Recall@K\nNDCG@K · HitRate@K"]
+        L --> M
+    end
+
+    subgraph APP ["⑤ Streamlit App"]
+        L --> N["Recommendations Tab"]
+        N ~~~ O["Explorer Tab"]
+        O ~~~ P["Architecture Tab"]
+        P ~~~ Q["About Tab"]
+    end
+```
+
+### Score Function & BPR Objective
 
 ```
-User ID ──► BPR Matrix Factorization ──► Ranked Item List
-               │
-               ├─ User embeddings  U[u]  ∈ ℝᵈ
-               ├─ Item embeddings  V[i]  ∈ ℝᵈ
-               └─ Item biases      b[i]  ∈ ℝ
+Embedding lookup:
+  score(u, i) = U[u] · V[i] + b[i]
 
-score(u, i) = U[u] · V[i] + b[i]
+BPR pairwise loss for triplet (u, i⁺, j⁻):
+  x_uij = score(u, i) − score(u, j)
+  Loss  = −log σ(x_uij)  +  λ‖θ‖²
+
+SGD gradient updates:
+  ΔU[u]  ∝  σ(−x_uij) · (V[i] − V[j])
+  ΔV[i]  ∝  σ(−x_uij) · U[u]
+  ΔV[j]  ∝ −σ(−x_uij) · U[u]
+  Δb[i]  ∝  σ(−x_uij)
+  Δb[j]  ∝ −σ(−x_uij)
 ```
 
 ### Why BPR?

@@ -177,8 +177,8 @@ def main():
     title_map: dict[int, str] = dict(zip(movies["item_id"], movies["title"]))
 
     # ---- Tabs ----
-    tab_rec, tab_explore, tab_about = st.tabs(
-        ["Recommendations", "Explore Dataset", "About"]
+    tab_rec, tab_explore, tab_arch, tab_about = st.tabs(
+        ["Recommendations", "Explore Dataset", "Architecture", "About"]
     )
 
     # ==========================================================
@@ -258,7 +258,148 @@ def main():
         st.dataframe(sample[["user_id", "item_id", "title"]], use_container_width=True)
 
     # ==========================================================
-    # Tab 3 — About
+    # Tab 3 — Architecture
+    # ==========================================================
+    with tab_arch:
+        st.subheader("System Design & Architecture")
+        st.markdown(
+            "End-to-end pipeline from raw dataset to ranked recommendations."
+        )
+
+        # --- Full pipeline diagram ---
+        st.markdown("#### Full Pipeline")
+        st.graphviz_chart("""
+digraph pipeline {
+    rankdir=LR
+    node [shape=box style="rounded,filled" fontname="Helvetica" fontsize=11]
+    edge [fontsize=10]
+
+    // ── Data pipeline ──────────────────────────────────────────
+    subgraph cluster_data {
+        label="① Data Pipeline"
+        style=filled fillcolor="#EEF4FF"
+        fontsize=12 fontname="Helvetica Bold"
+
+        ML100K [label="MovieLens 100K\\n(100K ratings, 943 users,\\n1682 movies)" fillcolor="#DBEAFE"]
+        Preproc [label="Preprocessing\\nrating ≥ 4 → positive\\nimplicit feedback" fillcolor="#DBEAFE"]
+        Split   [label="Train / Test Split\\n80% / 20% per user" fillcolor="#DBEAFE"]
+    }
+
+    // ── Model ──────────────────────────────────────────────────
+    subgraph cluster_model {
+        label="② BPR Model (Matrix Factorization)"
+        style=filled fillcolor="#FFFBEB"
+        fontsize=12 fontname="Helvetica Bold"
+
+        Embed  [label="Embeddings\\nU  [n_users × d]\\nV  [n_items × d]\\nb  [n_items]" fillcolor="#FEF3C7"]
+        Score  [label="score(u, i)\\n= U[u] · V[i] + b[i]" fillcolor="#FDE68A"]
+    }
+
+    // ── Training ───────────────────────────────────────────────
+    subgraph cluster_train {
+        label="③ BPR Training Loop"
+        style=filled fillcolor="#F0FDF4"
+        fontsize=12 fontname="Helvetica Bold"
+
+        Sample  [label="Triplet Sampler\\n(u,  i⁺,  j⁻)" fillcolor="#DCFCE7"]
+        BPRLoss [label="BPR Loss\\n−log σ(score_ui − score_uj)" fillcolor="#BBF7D0"]
+        SGD     [label="SGD Update\\nlr=0.01  reg=0.001" fillcolor="#DCFCE7"]
+    }
+
+    // ── Inference ──────────────────────────────────────────────
+    subgraph cluster_infer {
+        label="④ Inference"
+        style=filled fillcolor="#FFF1F2"
+        fontsize=12 fontname="Helvetica Bold"
+
+        UserIn  [label="User ID" fillcolor="#FFE4E6"]
+        ScoreAll[label="Score All Items\\nO(n_items)" fillcolor="#FFE4E6"]
+        TopK    [label="Top-K\\nSort by score↓\\nexclude seen" fillcolor="#FECDD3"]
+    }
+
+    // ── Evaluation ─────────────────────────────────────────────
+    subgraph cluster_eval {
+        label="⑤ Evaluation"
+        style=filled fillcolor="#F5F3FF"
+        fontsize=12 fontname="Helvetica Bold"
+
+        Metrics [label="Precision@K\\nRecall@K\\nNDCG@K\\nHitRate@K" fillcolor="#EDE9FE"]
+    }
+
+    // ── App ────────────────────────────────────────────────────
+    subgraph cluster_app {
+        label="⑥ Streamlit App"
+        style=filled fillcolor="#FFF7ED"
+        fontsize=12 fontname="Helvetica Bold"
+
+        AppUI [label="Web UI\\nRecommendations | Explorer\\nArchitecture | About" fillcolor="#FFEDD5"]
+    }
+
+    // ── Edges ──────────────────────────────────────────────────
+    ML100K  -> Preproc  -> Split
+    Split   -> Sample   [label=" train set"]
+    Split   -> Metrics  [label=" test set"]
+    Sample  -> BPRLoss  -> SGD -> Embed
+    Embed   -> Score
+    Score   -> Sample   [label=" update" style=dashed]
+    UserIn  -> ScoreAll
+    Embed   -> ScoreAll [label=" weights"]
+    ScoreAll -> TopK
+    TopK    -> Metrics
+    TopK    -> AppUI
+}
+""", use_container_width=True)
+
+        st.markdown("---")
+
+        # --- BPR math detail ---
+        col_l, col_r = st.columns(2)
+
+        with col_l:
+            st.markdown("#### BPR Objective")
+            st.code(
+                "For each triplet (u, i⁺, j⁻):\n"
+                "\n"
+                "  x_uij = score(u,i) − score(u,j)\n"
+                "        = U[u]·(V[i]−V[j]) + (b[i]−b[j])\n"
+                "\n"
+                "  Loss  = −log σ(x_uij)  +  λ·‖θ‖²\n"
+                "\n"
+                "  where σ(x) = 1 / (1 + e^−x)",
+                language="text",
+            )
+
+        with col_r:
+            st.markdown("#### SGD Gradient Updates")
+            st.code(
+                "∂Loss/∂U[u]  = −σ(−x_uij)·(V[i]−V[j]) + λ·U[u]\n"
+                "∂Loss/∂V[i]  = −σ(−x_uij)·U[u]         + λ·V[i]\n"
+                "∂Loss/∂V[j]  = +σ(−x_uij)·U[u]         + λ·V[j]\n"
+                "∂Loss/∂b[i]  = −σ(−x_uij)               + λ·b[i]\n"
+                "∂Loss/∂b[j]  = +σ(−x_uij)               + λ·b[j]",
+                language="text",
+            )
+
+        st.markdown("---")
+
+        # --- File structure ---
+        st.markdown("#### Repository Structure")
+        st.code(
+            "movie-recommender-ranking/\n"
+            "├── app.py                  ← Streamlit web app (this file)\n"
+            "├── train.py                ← CLI training script\n"
+            "├── requirements.txt\n"
+            "├── src/\n"
+            "│   ├── data_loader.py      ← Download & preprocess MovieLens 100K\n"
+            "│   ├── bpr_model.py        ← BPR Matrix Factorization model\n"
+            "│   └── metrics.py          ← Precision / Recall / NDCG / HitRate\n"
+            "├── models/                 ← Saved model (auto-created)\n"
+            "└── data/                   ← Raw dataset (auto-downloaded)",
+            language="text",
+        )
+
+    # ==========================================================
+    # Tab 4 — About
     # ==========================================================
     with tab_about:
         st.markdown("""
